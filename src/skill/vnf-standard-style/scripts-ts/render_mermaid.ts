@@ -7,7 +7,7 @@
  *   const src = mermaidFlow(["Thu hoạch", "Rửa", "Sấy", "Nghiền", "Đóng gói"], "LR");
  *   renderMermaid(src, "fig_process.png");
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -23,6 +23,28 @@ const DS01_INIT =
   `"primaryColor":"${NAVY}","primaryTextColor":"#FFFFFF","primaryBorderColor":"${GOLD}",` +
   `"lineColor":"${GREY}","tertiaryColor":"#EEF2FF","secondaryColor":"${LIGHT}",` +
   `"fontFamily":"DejaVu Sans","fontSize":"16px"}}}%%`;
+
+function findMmdc(): string | null {
+  const envPath = process.env["MERMAID_CLI"];
+  if (envPath && fs.existsSync(envPath)) return envPath;
+
+  const isWin = process.platform === "win32";
+  const binDir = path.resolve("node_modules", ".bin");
+  const candidates = isWin
+    ? [path.join(binDir, "mmdc.cmd"), path.join(binDir, "mmdc")]
+    : [path.join(binDir, "mmdc"), path.join(binDir, "mmdc.cmd")];
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+
+  const cmd = isWin ? "where" : "which";
+  const result = spawnSync(cmd, ["mmdc"], { encoding: "utf8" });
+  if (result.status === 0 && result.stdout.trim()) {
+    return result.stdout.trim().split("\n")[0].trim();
+  }
+  return null;
+}
 
 function findBrowser(): string | null {
   const envPath = process.env["PUPPETEER_EXECUTABLE_PATH"];
@@ -123,21 +145,15 @@ export function renderMermaid(
   scale = 3,
   background = "white",
 ): string {
-  const mmdcPath = spawnSync(
-    process.platform === "win32" ? "where" : "which",
-    ["mmdc"],
-    { encoding: "utf8" },
-  );
-  if (mmdcPath.status !== 0) {
-    throw new Error("mermaid CLI not found. Install with: npm install -g @mermaid-js/mermaid-cli");
+  const mmdcPath = findMmdc();
+  if (!mmdcPath) {
+    throw new Error("mermaid CLI not found. Install with: pnpm add -D @mermaid-js/mermaid-cli");
   }
 
   const browser = findBrowser();
   if (!browser) {
     throw new Error(
-      "No Chrome/Chromium for Puppeteer. Install one with:\n" +
-      "  npx puppeteer browsers install chrome-headless-shell\n" +
-      "or set PUPPETEER_EXECUTABLE_PATH to a chromium binary.",
+      "No Chrome/Chromium for Puppeteer. Set PUPPETEER_EXECUTABLE_PATH to a chrome binary, or install Chrome.",
     );
   }
 
@@ -151,11 +167,19 @@ export function renderMermaid(
       args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu"],
     }), "utf8");
 
-    execFileSync(
-      "mmdc",
-      ["-i", mmdFile, "-o", outPng, "-b", background, "-s", String(scale), "-p", cfgFile],
-      { timeout: 180_000, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    // Windows .cmd wrappers cannot be spawned directly via execFileSync —
+    // use execSync with shell: true instead.
+    const cmd = process.platform === "win32"
+      ? `"${mmdcPath}" -i "${mmdFile}" -o "${outPng}" -b ${background} -s ${scale} -p "${cfgFile}"`
+      : `"${mmdcPath}" -i "${mmdFile}" -o "${outPng}" -b ${background} -s ${scale} -p "${cfgFile}"`;
+    const shellPath = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+    const execOpts: import("node:child_process").ExecSyncOptionsWithStringEncoding = {
+      timeout: 180_000,
+      encoding: "utf8",
+      shell: shellPath,
+      env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: browser },
+    };
+    execSync(cmd, execOpts);
 
     if (!fs.existsSync(outPng)) throw new Error("mmdc ran but output PNG not found");
   } finally {

@@ -6,8 +6,82 @@ import * as path from "node:path";
 import { dirname, join, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import dotenv from "dotenv";
+import { mermaidFlow, renderMermaid } from "../skill/vnf-standard-style/scripts-ts/render_mermaid.js";
 
 dotenv.config();
+
+// ---- Image helpers ----
+
+const IMAGE_DIR = path.resolve("images");
+
+function sanitizeFilename(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+}
+
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/_([^_]+)_/g, "$1")
+    .trim();
+}
+
+function extensionFromUrl(url: string): string {
+  try {
+    const pathname = new URL(url).pathname;
+    const ext = path.extname(pathname).toLowerCase();
+    if (ext === ".jpg" || ext === ".jpeg") return ".jpg";
+    if (ext === ".png") return ".png";
+    if (ext === ".gif") return ".gif";
+    if (ext === ".webp") return ".webp";
+    if (ext === ".bmp") return ".bmp";
+  } catch { /* ignore */ }
+  return ".jpg";
+}
+
+async function downloadImage(url: string, destDir: string, prefix: string): Promise<string | null> {
+  try {
+    await mkdir(destDir, { recursive: true });
+    const ext = extensionFromUrl(url);
+    const baseName = `${prefix}-${Date.now()}${ext}`;
+    const destPath = path.join(destDir, baseName);
+
+    const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!response.ok) {
+      console.log(`[downloadImage] failed ${url}: ${response.status}`);
+      return null;
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length < 100) {
+      console.log(`[downloadImage] too small ${url}: ${buffer.length} bytes`);
+      return null;
+    }
+    await writeFile(destPath, buffer);
+    console.log(`[downloadImage] saved ${destPath} (${buffer.length} bytes)`);
+    return destPath;
+  } catch (err: any) {
+    console.log(`[downloadImage] error ${url}: ${err.message}`);
+    return null;
+  }
+}
+
+async function resolveImagePath(rawPathOrUrl: string, prefix: string): Promise<string | null> {
+  const trimmed = rawPathOrUrl.trim();
+  if (!trimmed) return null;
+
+  // Already a local file path that exists
+  if (!/^https?:\/\//i.test(trimmed)) {
+    if (fs.existsSync(trimmed)) return trimmed;
+    const resolved = path.resolve(trimmed);
+    if (fs.existsSync(resolved)) return resolved;
+    return null;
+  }
+
+  // URL: download
+  return downloadImage(trimmed, IMAGE_DIR, prefix);
+}
 
 const webSearch = async (query: string): Promise<string> => {
   let finalResult = "";
@@ -78,9 +152,17 @@ const imageSearchTool = async (query: string): Promise<string> => {
       maxResults: 5,
       includeImages: true,
     });
-    const images = (searchResult.images || []).slice(0, 5);
-    if (images.length === 0) return `(image_search: không tìm thấy ảnh cho "${query}")`;
-    return `Ảnh tìm thấy cho "${query}":\n${images.map((img: any, i: number) => `${i + 1}. ${img.url}`).join("\n")}`;
+    const imageUrls: string[] = (searchResult.images || []).slice(0, 5).map((img: any) => typeof img === "string" ? img : img.url);
+    if (imageUrls.length === 0) return `(image_search: không tìm thấy ảnh cho "${query}")`;
+
+    const downloaded: string[] = [];
+    for (let i = 0; i < imageUrls.length; i++) {
+      const local = await resolveImagePath(imageUrls[i], sanitizeFilename(query) || "img");
+      if (local) downloaded.push(local);
+    }
+    if (downloaded.length === 0) return `(image_search: tìm thấy ${imageUrls.length} URL nhưng tải về thất bại cho "${query}")`;
+
+    return `Ảnh tìm thấy và đã tải về cho "${query}":\n${downloaded.map((p, i) => `${i + 1}. ${p}`).join("\n")}`;
   } catch (err: any) {
     return `Lỗi image_search: ${err.message}`;
   }
@@ -119,11 +201,11 @@ const bashTool = async (command: string): Promise<string> => {
 
 const LOGO_PATH = path.resolve("src/skill/vnf-standard-style/assets/logo-vnf.png");
 
-function parseMarkdownToDocx(rb: any, content: string): void {
+async function parseMarkdownToDocx(rb: any, content: string, deviceName: string): Promise<void> {
   const lines = content.split("\n");
   console.log(`[parseMarkdownToDocx] ${lines.length} lines`);
   let i = 0;
-  let paraCount = 0, h1Count = 0, h2Count = 0, bulletCount = 0;
+  let paraCount = 0, h1Count = 0, h2Count = 0, bulletCount = 0, figureCount = 0;
   while (i < lines.length) {
     const line = lines[i].trim();
 
@@ -174,6 +256,63 @@ function parseMarkdownToDocx(rb: any, content: string): void {
       continue;
     }
 
+    // Markdown image: ![alt](path-or-url) — optionally followed by italic source line
+    const imageMatch = line.match(/^!\[([^\]]*)\]\(([^)]+)\)\s*(\*[^*]+\*)?/);
+    if (imageMatch) {
+      const alt = imageMatch[1].trim();
+      const rawPath = imageMatch[2].trim();
+      const sourceNote = imageMatch[3] ? imageMatch[3].replace(/^\*|\*$/g, "").trim() : "";
+      const localPath = await resolveImagePath(rawPath, sanitizeFilename(alt || "figure"));
+      if (localPath && fs.existsSync(localPath)) {
+        rb.addFigure(localPath, alt || "Hình minh họa");
+        if (sourceNote) rb.addNote(`Nguồn: ${sourceNote}`);
+        figureCount++;
+      } else {
+        rb.addNote(`[Không thể tải/chèn ảnh: ${rawPath}]`);
+      }
+      i++;
+      // skip a following italic source line if it was on its own line
+      while (i < lines.length && lines[i].trim().startsWith("*") && lines[i].trim().endsWith("*")) {
+        i++;
+      }
+      continue;
+    }
+
+    // Mermaid diagram block
+    if (line.startsWith("```mermaid")) {
+      const blockLines: string[] = [];
+      i++; // skip opening fence
+      while (i < lines.length && lines[i].trim() !== "```") {
+        blockLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++; // skip closing fence
+
+      const mermaidSrc = blockLines.join("\n").trim();
+      if (mermaidSrc) {
+        try {
+          const diagramDir = path.resolve("work", "images", "diagrams");
+          await mkdir(diagramDir, { recursive: true });
+          const safeName = sanitizeFilename(deviceName || "diagram") + `-${Date.now()}.png`;
+          const outPng = path.join(diagramDir, safeName);
+
+          // Render the original Mermaid source directly as one diagram
+          const renderedPng = renderMermaid(mermaidSrc, outPng);
+
+          if (fs.existsSync(renderedPng)) {
+            rb.addFigure(renderedPng, "Hình — Sơ đồ quy trình");
+            figureCount++;
+          } else {
+            rb.addNote("[Không render được sơ đồ Mermaid]");
+          }
+        } catch (err: any) {
+          console.log(`[Mermaid render error] ${err.message}`);
+          rb.addNote(`[Lỗi render sơ đồ Mermaid: ${err.message}]`);
+        }
+      }
+      continue;
+    }
+
     if (/^[-*]\s+/.test(line)) {
       const text = line.replace(/^[-*]\s*/, "").trim();
       const boldPrefixMatch = text.match(/^\*\*(.+?)\*\*:\s*(.*)$/);
@@ -207,7 +346,7 @@ function parseMarkdownToDocx(rb: any, content: string): void {
     rb.addPara(paraLines.join(" "));
     paraCount++;
   }
-  console.log(`[parseMarkdownToDocx] h1=${h1Count} h2=${h2Count} bullets=${bulletCount} paras=${paraCount}`);
+  console.log(`[parseMarkdownToDocx] h1=${h1Count} h2=${h2Count} bullets=${bulletCount} paras=${paraCount} figures=${figureCount}`);
 }
 
 const ds01BuildDocxTsTool = async (args: any): Promise<string> => {
@@ -218,7 +357,17 @@ const ds01BuildDocxTsTool = async (args: any): Promise<string> => {
 
     const content = await readFile(dossier_path, "utf-8");
     const titleMatch = content.match(/^#\s+(.+)$/m);
-    const deviceName = titleMatch ? titleMatch[1].trim() : "Báo cáo kỹ thuật";
+    const rawDeviceName = titleMatch ? titleMatch[1].trim() : "Báo cáo kỹ thuật";
+    const deviceName = stripInlineMarkdown(rawDeviceName);
+
+    // Split "Hồ sơ nội dung — Máy bơm..." into cover title lines
+    let coverTitle1 = deviceName;
+    let coverTitle2 = "";
+    const emDashParts = deviceName.split(/\s*—\s*/);
+    if (emDashParts.length >= 2) {
+      coverTitle1 = emDashParts[0].trim();
+      coverTitle2 = emDashParts.slice(1).join(" — ").trim();
+    }
 
     const outPath = output_path || `work/outputs/QLTB-${deviceName.replace(/\s+/g, "-")}.docx`;
     await mkdir(dirname(outPath), { recursive: true });
@@ -226,20 +375,20 @@ const ds01BuildDocxTsTool = async (args: any): Promise<string> => {
     const rb = new DS01ReportBuilder({
       outputPath: outPath,
       docCode: "QLTB",
-      docTitle: deviceName,
+      docTitle: coverTitle2 || deviceName,
       orientation: orientation || "portrait",
       width: width || "wider",
       headline: headline || "VNF Documentation System",
-      footerText: footer_text || "Confidential",
+      footerText: footer_text ?? "",
       sourcePath: dossier_path,
     });
 
-    rb.addCoverPage(deviceName, "", "Báo cáo kỹ thuật thiết bị", new Date().toLocaleDateString("vi-VN"), fs.existsSync(LOGO_PATH) ? LOGO_PATH : undefined);
+    rb.addCoverPage(coverTitle1, coverTitle2, "Báo cáo kỹ thuật thiết bị", new Date().toLocaleDateString("vi-VN"), fs.existsSync(LOGO_PATH) ? LOGO_PATH : undefined);
     rb.beginContentSection();
     rb.addH1("Mục lục", false);
     rb.addTocPlaceholder();
 
-    parseMarkdownToDocx(rb, content);
+    await parseMarkdownToDocx(rb, content, deviceName);
 
     await rb.save();
     await finalizeDocx(resolve(outPath));

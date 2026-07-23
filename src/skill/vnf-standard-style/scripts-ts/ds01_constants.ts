@@ -25,7 +25,7 @@ export const BG = `#${TABLE_ALT_HEX}`;
 
 export const FONT_NAME = "Calibri";
 export const DEFAULT_HEADLINE = "VNF Documentation System";
-export const DEFAULT_FOOTER_TEXT = "Confidential";
+export const DEFAULT_FOOTER_TEXT = ""; // để trống mặc định, tránh chữ Confidential/watermark
 export const DEFAULT_WIDTH_LEVEL = "wider";
 
 export const LANDSCAPE_SIDE_MARGIN: Record<string, number> = {

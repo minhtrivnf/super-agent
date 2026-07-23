@@ -94,7 +94,7 @@ export class VnfStyleAgent {
 3. Lưu file vào work/outputs/
 
 Reply ONLY valid JSON:
-{ "action": "call_tool", "toolName": "ds01_build_docx_ts", "args": { "dossier_path": "work/dossier-ten-final.md", "output_path": "work/outputs/QLTB-ten.docx", "headline": "VNF Documentation System", "footer_text": "Confidential", "orientation": "portrait", "width": "wider" }, "reasoning": "tạo file docx" }`,
+{ "action": "call_tool", "toolName": "ds01_build_docx_ts", "args": { "dossier_path": "work/dossier-ten-final.md", "output_path": "work/outputs/QLTB-ten.docx", "headline": "VNF Documentation System", "footer_text": "", "orientation": "portrait", "width": "wider" }, "reasoning": "tạo file docx" }`,
     tools: ["ds01_build_docx_ts"],
   };
 

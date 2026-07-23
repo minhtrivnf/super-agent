@@ -208,7 +208,7 @@ export const tools: ToolDefinition[] = [
           },
           footer_text: {
             type: "string",
-            description: "Footer text (mặc định: 'Confidential')",
+            description: "Footer text (mặc định: để trống)",
           },
           orientation: {
             type: "string",

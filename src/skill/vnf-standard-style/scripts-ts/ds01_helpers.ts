@@ -11,6 +11,7 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  PageBreak,
   Table,
   TableRow,
   TableCell,
@@ -40,7 +41,13 @@ import {
 
 // ---- Twip helpers ----
 const IN = convertInchesToTwip;
-const PT = (pt: number) => pt * 20; // half-points * 2 = twentieths of a point
+// FIX (đơn vị font size sai): docx (npm) quy định TextRun.size tính bằng
+// HALF-POINT — 12pt phải truyền 24 (pt*2), KHÔNG phải pt*20. Bản cũ dùng
+// pt*20 khiến mọi chữ trong tài liệu hiển thị gấp 10 lần kích thước dự kiến
+// (12pt dự kiến -> ra 120pt thật). PT() ở đây chỉ được dùng cho size của
+// TextRun trong toàn file (spacing before/after/line đã truyền số dxa thật
+// trực tiếp, không qua PT(), nên không bị ảnh hưởng).
+const PT = (pt: number) => pt * 2; // pt -> half-point, đúng chuẩn docx (npm)
 
 type DocxElement = Paragraph | Table;
 
@@ -101,6 +108,78 @@ function noBreak(text: string): string {
   return [...text].map(ch => "/.-_:?&=;…".includes(ch) ? ch + joiner : ch).join("");
 }
 
+// FIX (markdown **text** chưa được render): các add_* nhận text thô từ LLM,
+// nhiều khi còn chứa inline markdown như **bold**, *italic*, ***bold+italic***.
+// docx (npm) không tự parse markdown, nên cần helper tách thành các TextRun
+// tương ứng. Chỉ hỗ trợ inline bold/italic bằng * hoặc _; không xử lý block.
+function markdownRuns(
+  text: string,
+  base: { size?: number; bold?: boolean; italic?: boolean; color?: string; font?: string; allCaps?: boolean } = {}
+): TextRun[] {
+  const runs: TextRun[] = [];
+  // Ưu tiên dài nhất trước: ***...***, **...**, *...* ; tương tự với _
+  const regex = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|___[^_]+___|__[^_]+__|_[^_]+_)/g;
+  let lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    if (m.index > lastIndex) {
+      runs.push(textRun(text.slice(lastIndex, m.index), base));
+    }
+    const raw = m[1];
+    const trimmed = raw.replace(/^[*_]+/, "").replace(/[*_]+$/, "");
+    const isBold = raw.startsWith("**") || raw.startsWith("__") || raw.startsWith("***") || raw.startsWith("___");
+    const isItalic = raw.startsWith("*") || raw.startsWith("_");
+    runs.push(textRun(trimmed, { ...base, bold: isBold, italic: isItalic }));
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    runs.push(textRun(text.slice(lastIndex), base));
+  }
+  return runs;
+}
+
+// FIX (ảnh bị ép tỉ lệ cứng + sai định dạng): 2 helper dưới đây đọc kích
+// thước thật của ảnh (PNG/JPEG) để giữ đúng tỉ lệ gốc, và suy ra đúng
+// `type` cho ImageRun theo phần mở rộng file — thay vì hardcode height =
+// width*0.6 (hoặc *0.4 cho logo) và type: "png" cho mọi ảnh như bản cũ.
+
+function inferImageType(imagePath: string): "png" | "jpg" | "gif" | "bmp" {
+  const ext = path.extname(imagePath).toLowerCase();
+  if (ext === ".jpg" || ext === ".jpeg") return "jpg";
+  if (ext === ".gif") return "gif";
+  if (ext === ".bmp") return "bmp";
+  return "png";
+}
+
+/**
+ * Đọc width/height thật (px) từ header PNG hoặc JPEG. Trả về null nếu
+ * không nhận diện được định dạng — chỗ gọi sẽ tự fallback về tỉ lệ ước
+ * lượng cũ để không bao giờ throw.
+ */
+function readImageDimensions(buf: Buffer): { width: number; height: number } | null {
+  // PNG: signature 8 byte, IHDR ngay sau đó — width @16, height @20 (big-endian, 4 byte mỗi giá trị)
+  if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  // JPEG: quét marker tìm segment SOFn (Start Of Frame) đầu tiên
+  if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      const isSOF = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      const segLen = buf.readUInt16BE(i + 2);
+      if (isSOF) {
+        const height = buf.readUInt16BE(i + 5);
+        const width = buf.readUInt16BE(i + 7);
+        return { width, height };
+      }
+      i += 2 + segLen;
+    }
+  }
+  return null;
+}
+
 // ============================================================
 export interface DS01ReportBuilderOptions {
   outputPath: string;
@@ -127,6 +206,14 @@ export class DS01ReportBuilder {
   private readonly pageW: number; // twips
   private readonly pageH: number;
   private _figureCount = 0;
+
+  // FIX (estimatePages sai công thức): docx (npm) không cho đọc lại text đã
+  // add() (khác python-docx đọc được doc.paragraphs) — nên phải tự đếm dồn
+  // số ký tự thật mỗi khi có text được thêm vào, để estimatePages() dùng
+  // đúng công thức total_chars/2500 + table_count*0.5 giống bản Python,
+  // thay vì công thức cũ (sections.length + tableCount*0.5) không liên
+  // quan gì tới độ dài nội dung thật.
+  private _charCount = 0;
 
   // Accumulated content — assembled on save()
   private _coverElements: CoverElements | null = null;
@@ -157,6 +244,10 @@ export class DS01ReportBuilder {
     }
   }
 
+  private _countText(...parts: (string | undefined)[]): void {
+    for (const s of parts) this._charCount += (s ?? "").length;
+  }
+
   // ============== COVER PAGE ==============
   addCoverPage(
     titleLine1: string,
@@ -167,6 +258,7 @@ export class DS01ReportBuilder {
     docCode?: string,
   ): void {
     const code = docCode ?? this.docCode;
+    this._countText(titleLine1, titleLine2, subtitle, versionDate, `Document Code: ${code}`, "CONFIDENTIAL");
 
     const headerParagraphs = [
       new Paragraph({
@@ -199,6 +291,9 @@ export class DS01ReportBuilder {
 
     if (logoPath && fs.existsSync(logoPath)) {
       const imgData = fs.readFileSync(logoPath);
+      const targetW = Math.round(1.56 * 96);
+      const dims = readImageDimensions(imgData);
+      const targetH = dims ? Math.round(targetW * (dims.height / dims.width)) : Math.round(targetW * 0.4);
       bodyElements.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,
@@ -207,8 +302,8 @@ export class DS01ReportBuilder {
           children: [
             new ImageRun({
               data: imgData,
-              transformation: { width: Math.round(1.56 * 96), height: Math.round(1.56 * 96 * 0.4) },
-              type: "png",
+              transformation: { width: targetW, height: targetH },
+              type: inferImageType(logoPath),
             }),
           ],
         }),
@@ -373,8 +468,9 @@ export class DS01ReportBuilder {
 
   // ============== HEADINGS ==============
   addH1(text: string, pageBreakBefore = true): Paragraph {
+    this._countText(text);
     const p = new Paragraph({
-      children: [textRun(text, { size: 18, bold: true, color: NAVY_HEX })],
+      children: markdownRuns(text, { size: 18, bold: true, color: NAVY_HEX }),
       alignment: AlignmentType.LEFT,
       spacing: { before: 0, after: 120 },
       pageBreakBefore,
@@ -387,8 +483,9 @@ export class DS01ReportBuilder {
   }
 
   addH2(text: string): Paragraph {
+    this._countText(text);
     const p = new Paragraph({
-      children: [textRun(text, { size: 14, bold: true, color: DARK_HEX })],
+      children: markdownRuns(text, { size: 14, bold: true, color: DARK_HEX }),
       alignment: AlignmentType.LEFT,
       spacing: { before: 200, after: 80 },
       keepNext: true,
@@ -399,8 +496,9 @@ export class DS01ReportBuilder {
   }
 
   addH3(text: string): Paragraph {
+    this._countText(text);
     const p = new Paragraph({
-      children: [textRun(text, { size: 12, bold: true, color: LIGHT_HEX })],
+      children: markdownRuns(text, { size: 12, bold: true, color: LIGHT_HEX }),
       alignment: AlignmentType.LEFT,
       spacing: { before: 160, after: 60 },
       keepNext: true,
@@ -412,8 +510,9 @@ export class DS01ReportBuilder {
 
   // ============== BODY ==============
   addPara(text: string): Paragraph {
+    this._countText(text);
     const p = new Paragraph({
-      children: [textRun(text, { size: 12, color: BODY_HEX })],
+      children: markdownRuns(text, { size: 12, color: BODY_HEX }),
       alignment: AlignmentType.BOTH,
       spacing: spacingProps(0, 120, 340),
     });
@@ -422,9 +521,10 @@ export class DS01ReportBuilder {
   }
 
   addBullet(text: string, boldPrefix?: string): Paragraph {
+    this._countText(text, boldPrefix);
     const runs: TextRun[] = [textRun("• ", { size: 12, color: BODY_HEX })];
-    if (boldPrefix) runs.push(textRun(`${boldPrefix}: `, { size: 12, bold: true, color: BODY_HEX }));
-    runs.push(textRun(text, { size: 12, color: BODY_HEX }));
+    if (boldPrefix) runs.push(...markdownRuns(`${boldPrefix}: `, { size: 12, bold: true, color: BODY_HEX }));
+    runs.push(...markdownRuns(text, { size: 12, color: BODY_HEX }));
     const p = new Paragraph({
       children: runs,
       alignment: AlignmentType.LEFT,
@@ -436,8 +536,9 @@ export class DS01ReportBuilder {
   }
 
   addNote(text: string): Paragraph {
+    this._countText(text);
     const p = new Paragraph({
-      children: [textRun(text, { size: 10, italic: true, color: GREY_HEX })],
+      children: markdownRuns(text, { size: 10, italic: true, color: GREY_HEX }),
       alignment: AlignmentType.LEFT,
       spacing: { before: 60, after: 120 },
     });
@@ -454,6 +555,9 @@ export class DS01ReportBuilder {
     urlCols?: number[],
     _noCharWrap = true,
   ): Table {
+    this._countText(...headers.map(String));
+    for (const row of rows) this._countText(...row.map(String));
+
     const cw = this.contentWidth;
     const nCols = headers.length;
     let widths = colWidths ?? Array(nCols).fill(cw / nCols) as number[];
@@ -482,7 +586,7 @@ export class DS01ReportBuilder {
           verticalAlign: VerticalAlign.CENTER,
           children: [
             new Paragraph({
-              children: [textRun(String(h), { size: 12, bold: true, color: WHITE_HEX })],
+              children: markdownRuns(String(h), { size: 12, bold: true, color: WHITE_HEX }),
               alignment: AlignmentType.CENTER,
               spacing: { before: 0, after: 0, line: 260, lineRule: LineRuleType.AUTO },
             }),
@@ -506,7 +610,7 @@ export class DS01ReportBuilder {
             verticalAlign: VerticalAlign.TOP,
             children: [
               new Paragraph({
-                children: [textRun(disp, { size: 12, color: BODY_HEX })],
+                children: markdownRuns(disp, { size: 12, color: BODY_HEX }),
                 alignment: centerSet.has(i) ? AlignmentType.CENTER : AlignmentType.LEFT,
                 spacing: { before: 0, after: 0, line: 260, lineRule: LineRuleType.AUTO },
               }),
@@ -528,6 +632,7 @@ export class DS01ReportBuilder {
 
   // ============== CALLOUT BOX ==============
   addCalloutBox(text: string, title = "KEY INSIGHT"): Table {
+    this._countText(title, text);
     const tbl = new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
       layout: TableLayoutType.AUTOFIT,
@@ -547,12 +652,12 @@ export class DS01ReportBuilder {
               verticalAlign: VerticalAlign.TOP,
               children: [
                 new Paragraph({
-                  children: [textRun(title, { size: 11, bold: true, color: NAVY_HEX })],
+                  children: markdownRuns(title, { size: 11, bold: true, color: NAVY_HEX }),
                   alignment: AlignmentType.LEFT,
                   spacing: { before: 0, after: 80, line: 260, lineRule: LineRuleType.AUTO },
                 }),
                 new Paragraph({
-                  children: [textRun(text, { size: 11, color: DARK_HEX })],
+                  children: markdownRuns(text, { size: 11, color: DARK_HEX }),
                   alignment: AlignmentType.LEFT,
                   spacing: { before: 0, after: 0, line: 280, lineRule: LineRuleType.AUTO },
                 }),
@@ -574,6 +679,8 @@ export class DS01ReportBuilder {
    * MUST be placed immediately after addH1('Mục lục', false) with no paragraph between.
    */
   addTocPlaceholder(): void {
+    const noteText = "Nhấn F9 để cập nhật Mục lục / Press F9 to update TOC.";
+    this._countText(noteText);
     const tbl = new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
       rows: [
@@ -582,7 +689,7 @@ export class DS01ReportBuilder {
             new TableCell({
               children: [
                 new Paragraph({
-                  children: [textRun("Nhấn F9 để cập nhật Mục lục / Press F9 to update TOC.", { size: 10, italic: true, color: GREY_HEX })],
+                  children: [textRun(noteText, { size: 10, italic: true, color: GREY_HEX })],
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 80, after: 80 },
                 }),
@@ -597,27 +704,35 @@ export class DS01ReportBuilder {
 
   // ============== UTILITY ==============
   addPageBreak(): void {
-    this._add(new Paragraph({ children: [new TextRun({ break: 1 })], spacing: { before: 0, after: 0 } }));
+    // FIX (không ngắt trang thật): TextRun({ break: 1 }) chỉ chèn <w:br/>
+    // (ngắt DÒNG thường) trong docx (npm) — không có w:type="page". Phải
+    // dùng class PageBreak riêng của thư viện để ra đúng ngắt TRANG.
+    this._add(new Paragraph({ children: [new PageBreak()] }));
   }
 
   addFigure(imagePath: string, caption: string, widthIn?: number): void {
     this._figureCount++;
     const w = widthIn ?? Math.round((this.contentWidth - 0.2) * 100) / 100;
     const imgData = fs.readFileSync(imagePath);
-    const imgPx = Math.round(w * 96);
+    const imgPxW = Math.round(w * 96);
+    // FIX (ảnh bị ép tỉ lệ cứng): đọc kích thước thật của ảnh để tính đúng
+    // height theo tỉ lệ gốc, thay vì luôn nhân width*0.6 cho mọi ảnh.
+    const dims = readImageDimensions(imgData);
+    const imgPxH = dims ? Math.round(imgPxW * (dims.height / dims.width)) : Math.round(imgPxW * 0.6);
     this._add(
       new Paragraph({
-        children: [new ImageRun({ data: imgData, transformation: { width: imgPx, height: Math.round(imgPx * 0.6) }, type: "png" })],
+        children: [new ImageRun({ data: imgData, transformation: { width: imgPxW, height: imgPxH }, type: inferImageType(imagePath) })],
         alignment: AlignmentType.CENTER,
         spacing: { before: 160, after: 40 },
       }),
     );
     const [num, rest] = caption.includes("—") ? caption.split("—").map(s => s.trim()) : [caption, ""];
+    this._countText(caption);
     this._add(
       new Paragraph({
         children: [
           textRun(num + (rest ? ". " : ""), { size: 10, bold: true, color: NAVY_HEX }),
-          ...(rest ? [textRun(rest, { size: 10, italic: true, color: GREY_HEX })] : []),
+          ...(rest ? markdownRuns(rest, { size: 10, italic: true, color: GREY_HEX }) : []),
         ],
         alignment: AlignmentType.CENTER,
         spacing: { before: 0, after: 200 },
@@ -632,8 +747,11 @@ export class DS01ReportBuilder {
         if (el instanceof Table) tableCount++;
       }
     }
-    // Rough estimate: 1 table ≈ 0.5 pages, plus a base from section count
-    return Math.max(1, this._sections.length + Math.floor(tableCount * 0.5));
+    // FIX (công thức không liên quan tới nội dung thật): trước đây dùng
+    // sections.length + tableCount*0.5, không đếm chữ. Giờ dùng đúng công
+    // thức của bản Python: total_chars/2500 + table_count*0.5, dựa vào
+    // _charCount đã đếm dồn ở mọi add_* (xem _countText()).
+    return Math.floor(this._charCount / 2500 + tableCount * 0.5);
   }
 
   async save(): Promise<number> {
@@ -677,8 +795,24 @@ export class DS01ReportBuilder {
       });
     }
 
+    // FIX (thiếu default document style): style "Normal" mặc định của
+    // Word/docx (npm) không phải Calibri — mọi text KHÔNG override font
+    // (đáng chú ý nhất: mục lục do Word tự sinh khi nhấn F9, kế thừa style
+    // Normal/TOC1-3) sẽ hiện sai font. Set default document style đúng
+    // Calibri/BODY_HEX/line-spacing 1.42 (dxa 340) như bản Python
+    // (_setup_default_style) để nhất quán toàn tài liệu.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const doc = new Document({ sections: sections as any[] });
+    const doc = new Document({
+      styles: {
+        default: {
+          document: {
+            run: { font: FONT_NAME, size: PT(12), color: BODY_HEX },
+            paragraph: { spacing: { line: 340, lineRule: LineRuleType.AUTO } },
+          },
+        },
+      },
+      sections: sections as any[],
+    });
     const buffer = await Packer.toBuffer(doc);
     fs.writeFileSync(this.outputPath, buffer);
     const pages = this.estimatePages();
