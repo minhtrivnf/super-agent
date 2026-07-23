@@ -1,0 +1,21 @@
+{
+  "name": "vnf-standard-style-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "finalize": "node --loader ts-node/esm finalize.ts",
+    "build-citations": "node --loader ts-node/esm build_citations_xlsx.ts"
+  },
+  "dependencies": {
+    "docx": "^8.5.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.2"
+  }
+}

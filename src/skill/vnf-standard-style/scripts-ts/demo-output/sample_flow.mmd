@@ -1,0 +1,15 @@
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#21439A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#C5940A","lineColor":"#888888","tertiaryColor":"#EEF2FF","secondaryColor":"#4A6FA5","fontFamily":"DejaVu Sans","fontSize":"16px"}}}%%
+flowchart LR
+  S0["Thu mua NL"]
+  S1["Kiểm định NL"]
+  S2["Sơ chế"]
+  S3["Chế biến"]
+  S4["Kiểm tra CL"]
+  S5["Đóng gói"]
+  S6["Phân phối"]
+  S0 --> S1
+  S1 --> S2
+  S2 --> S3
+  S3 --> S4
+  S4 --> S5
+  S5 --> S6
