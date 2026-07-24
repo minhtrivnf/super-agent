@@ -2,6 +2,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { VnfStyleAgent } from "./vnf_style.js";
 
+//Tìm file vừa tạo
 async function findLatestFinalDossier(): Promise<string | null> {
   try {
     const files = await readdir("work");
