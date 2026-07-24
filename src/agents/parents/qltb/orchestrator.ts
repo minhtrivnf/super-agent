@@ -6,13 +6,14 @@ import { dirname, join } from "node:path";
 
 const QLTB_CREATOR_SKILL = loadSkillRef("qltb-creator/SKILL.md");
 
-const SUB_AGENTS = ["web_search_agent", "file_analyst", "template", "vnf_style"];
+const SUB_AGENTS = ["web_search_agent", "file_analyst", "template", "vnf_style", "qa"];
 
 const STEP_LABELS = {
   web_search_agent: "Tìm kiếm thông tin thiết bị trên web",
   file_analyst: "Phân tích tài liệu / hồ sơ thiết bị",
   template: "Dựng báo cáo theo template QLTB",
   vnf_style: "Áp dụng style DS01 và tạo file docx",
+  qa: "Kiểm tra chất lượng báo cáo",
   synthesis: "Tổng hợp và chắt lọc hồ sơ",
 };
 
@@ -257,11 +258,51 @@ export async function reportNode(state:any) {
     };
   }
 
-  // Kết thúc pipeline
+  if (!completed.has("qa")) {
+    return {
+      messages: [new HumanMessage({ content: `[report] ${STEP_LABELS.qa}`, name: "report" })],
+      next: "qa",
+      pipeline: {
+        ...pipeline,
+        state: {
+          ...pipeline.state,
+          completed: [...Array.from(completed), "qa"],
+        },
+      },
+    };
+  }
+
+  // QA kết quả: nếu NEEDS_REVISION, quay lại template để sửa
+  const lastQAResult = (pipeline.state.history || [])
+    .reverse()
+    .find((h: any) => h.agent === "qa");
+  
+  if (lastQAResult?.status === "NEEDS_REVISION") {
+    // Reset template, vnf_style, qa để chạy lại
+    return {
+      messages: [
+        new HumanMessage({
+          content: `[report] QA feedback:\n${toStr(lastQAResult.result)}\n\nQuay lại bước template để sửa lại báo cáo.`,
+          name: "report",
+        }),
+      ],
+      next: "template",
+      pipeline: {
+        ...pipeline,
+        state: {
+          ...pipeline.state,
+          completed: Array.from(completed).filter((s: any) => !["template", "vnf_style", "qa"].includes(s)),
+          pendingQuestion: false,
+        },
+      },
+    };
+  }
+
+  // QA đạt (PASS) → kết thúc pipeline
   const summaryHistory = (pipeline.state.history || [])
     .slice(-10)
     .map((h:any) => `- ${STEP_LABELS[h.agent as keyof typeof STEP_LABELS] || h.agent}: ${toStr(h.result).slice(0, 100)}`);
-  const finalSummary = summaryHistory.length ? `Hoàn tất QLTB.\n\n${summaryHistory.join("\n")}` : "Hoàn tất QLTB.";
+  const finalSummary = summaryHistory.length ? `Hoàn tất QLTB (QA PASS).\n\n${summaryHistory.join("\n")}` : "Hoàn tất QLTB (QA PASS).";
 
   return {
     messages: [new HumanMessage({ content: finalSummary, name: "report" })],

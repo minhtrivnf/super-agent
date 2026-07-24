@@ -157,8 +157,8 @@ export async function vnfStyleNode(state: any) {
 
   return {
     messages: [{
-      content: result,
-      name: "vnf_style",
+      content: `[report] ${result}`,
+      name: "report",
       _getType: () => "ai"
     }],
     pipeline: state.pipeline
@@ -167,6 +167,7 @@ export async function vnfStyleNode(state: any) {
           state: {
             ...state.pipeline.state,
             history: [...existingHistory, { agent: "vnf_style", result }],
+            completed: [...(state.pipeline.state.completed || []), "vnf_style"],
             pendingQuestion: undefined,
           },
         }

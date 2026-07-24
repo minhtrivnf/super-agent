@@ -5,6 +5,7 @@ import { webSearchNode, simpleWebSearchNode } from "../agents/subagents/web_sear
 import { fileAnalystNode } from "../agents/subagents/file_analyst.js";
 import { templateNode } from "../agents/subagents/template.js";
 import { vnfStyleNode } from "../agents/subagents/vnf_style.js";
+import { qaNode } from "../agents/subagents/qa.js";
 import { reportNode, routeQltbNext } from "../agents/parents/qltb/orchestrator.js";
 
 const State = Annotation.Root({
@@ -58,6 +59,7 @@ export function buildGraph() {
     .addNode("file_analyst", fileAnalystNode)
     .addNode("template", templateNode)
     .addNode("vnf_style", vnfStyleNode)
+    .addNode("qa", qaNode)
     .addEdge(START, "supervisor")
     .addConditionalEdges("supervisor", routeNext)
     .addConditionalEdges("report", routeQltbNext)
@@ -65,7 +67,8 @@ export function buildGraph() {
     .addEdge("web_search_agent", "report")
     .addEdge("file_analyst", "report")
     .addEdge("template", "report")
-    .addEdge("vnf_style", "report");
+    .addEdge("vnf_style", "report")
+    .addEdge("qa", "report");
 
   return workflow.compile();
 }
