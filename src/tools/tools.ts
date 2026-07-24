@@ -225,7 +225,7 @@ export const tools: ToolDefinition[] = [
   },
 ];
 
-export function getTools(names: string[]): ToolDefinition[] {
+function getTools(names: string[]): ToolDefinition[] {
   return tools.filter((t) => names.includes(t.function.name));
 }
 

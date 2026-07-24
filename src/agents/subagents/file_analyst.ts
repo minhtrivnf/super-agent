@@ -197,7 +197,11 @@ Phân tích file/ảnh/tài liệu người dùng upload, trích xuất thông t
 }
 
 export async function fileAnalystNode(state: any) {
-  const task = state.pipeline?.state?.currentTask ?? "";
+  const pending = state.pipeline?.state?.pendingQuestion;
+  const baseTask = state.pipeline?.state?.currentTask ?? "";
+  const task = pending?.agent === "file_analyst" && pending?.userAnswer
+    ? `${baseTask}\n\n[CÂU HỎI TRƯỚC ĐÓ]: ${pending.question}\n[TRẢ LỜI CỦA NGƯỜI DÙNG]: ${pending.userAnswer}\n\nHãy xử lý theo ý người dùng. Nếu cần thêm dữ liệu thì dùng tool; nếu họ yêu cầu bỏ qua/chừa ra thì tự động final mà không cần hỏi lại.`
+    : baseTask;
   const result = await FileAnalystAgent.execute(task);
   return {
     messages: [{
@@ -212,7 +216,8 @@ export async function fileAnalystNode(state: any) {
         history: [
           ...(Array.isArray(state.pipeline.state.history) ? state.pipeline.state.history : []),
           { agent: "file_analyst", result },
-        ]
+        ],
+        pendingQuestion: undefined,
       }
     } : undefined
   };

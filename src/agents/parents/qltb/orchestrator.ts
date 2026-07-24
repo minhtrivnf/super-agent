@@ -6,46 +6,66 @@ import { dirname, join } from "node:path";
 
 const QLTB_CREATOR_SKILL = loadSkillRef("qltb-creator/SKILL.md");
 
-const SUB_AGENTS = ["web_search_agent", "file_analyst", "template", "docx_creator"];
+const SUB_AGENTS = ["web_search_agent", "file_analyst", "template", "vnf_style"];
 
-const STEP_LABELS: Record<string, string> = {
+const STEP_LABELS = {
   web_search_agent: "Tìm kiếm thông tin thiết bị trên web",
   file_analyst: "Phân tích tài liệu / hồ sơ thiết bị",
   template: "Dựng báo cáo theo template QLTB",
-  docx_creator: "Áp dụng style DS01 và tạo file docx",
+  vnf_style: "Áp dụng style DS01 và tạo file docx",
   synthesis: "Tổng hợp và chắt lọc hồ sơ",
 };
 
-function toStr(v: unknown): string {
+function toStr(v:any) {
   if (typeof v === "string") return v;
   if (v === null || v === undefined) return "";
-  try { return JSON.stringify(v); } catch { return String(v); }
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
 }
 
-function parseJsonBlock(raw: string): any {
+function parseJsonBlock(raw:any) {
   const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
   const start = cleaned.indexOf("{");
   if (start === -1) throw new Error("No JSON found");
-  let depth = 0, inString = false, escape = false, end = -1;
+  let depth = 0,
+    inString = false,
+    escape = false,
+    end = -1;
   for (let i = start; i < cleaned.length; i++) {
     const ch = cleaned[i];
-    if (escape) { escape = false; continue; }
-    if (ch === "\\" && inString) { escape = true; continue; }
-    if (ch === '"' && !escape) { inString = !inString; continue; }
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escape = true;
+      continue;
+    }
+    if (ch === '"' && !escape) {
+      inString = !inString;
+      continue;
+    }
     if (inString) continue;
     if (ch === "{") depth++;
-    else if (ch === "}") { depth--; if (depth === 0) { end = i; break; } }
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
   }
   if (end === -1) throw new Error("Unbalanced JSON");
   return JSON.parse(cleaned.slice(start, end + 1));
 }
 
-async function findLatestDossier(pattern: RegExp): Promise<string | null> {
+async function findLatestDossier(pattern:any) {
   try {
     const files = await readdir("work");
-    const matches = files
-      .filter((f) => pattern.test(f))
-      .sort();
+    const matches = files.filter((f) => pattern.test(f)).sort();
     if (matches.length === 0) return null;
     return join("work", matches[matches.length - 1]);
   } catch {
@@ -53,14 +73,14 @@ async function findLatestDossier(pattern: RegExp): Promise<string | null> {
   }
 }
 
-function generateDossierName(): string {
+function generateDossierName() {
   const now = new Date();
   const date = now.toISOString().slice(0, 10);
   const ts = now.getTime();
   return `report-${date}-${ts}`;
 }
 
-async function saveFinalDossier(content: string): Promise<string> {
+async function saveFinalDossier(content:any) {
   const name = generateDossierName();
   const path = `work/dossier-${name}-final.md`;
   await mkdir(dirname(path), { recursive: true });
@@ -68,27 +88,26 @@ async function saveFinalDossier(content: string): Promise<string> {
   return path;
 }
 
-async function synthesizeDossiers(task: string, webPath: string | null, analystPath: string | null): Promise<string> {
+// Tổng hợp nội dung từ web search và file analyst, trả về markdown
+async function synthesizeDossiers(task:any, webPath:any, analystPath:any) {
   if (!webPath && !analystPath) {
     return "(synthesis) Không có dossier nào để tổng hợp.";
   }
 
   const webContent = webPath ? await readFile(webPath, "utf-8") : "(không có)";
   const analystContent = analystPath ? await readFile(analystPath, "utf-8") : "(không có)";
-  const prompt = `Yêu cầu: ${task}\n\n## web_search\n${webContent}\n\n## file_analyst\n${analystContent}\n\nTổng hợp thành hồ sơ cuối. Trả về CHỈ markdown.`;
+  const prompt = `Yêu cầu: ${task}\n\n## web_search\n${webContent}\n\n## file_analyst\n${analystContent}\n\nTổng hợp thành hồ sơ cuối chi tiết và toàn diện. Trả về CHỈ markdown.\n\nYÊU CẦU CHI TIẾT:\n- Viết đầy đủ, chi tiết, không rút gọn.\n- Bao gồm tất cả thông tin kỹ thuật, thông số, đặc tính, ứng dụng từ các nguồn.\n- Sử dụng heading (H2, H3) để phân chia nội dung rõ ràng.\n- Gom nhóm thông tin liên quan vào các section có ý nghĩa.\n- Thêm bảng so sánh, danh sách, đặc tính nếu có dữ liệu.\n- Giữ lại chi tiết kỹ thuật, con số, số liệu thống kê.\n- Nếu có dữ liệu về quy trình, flow, nguyên lý hoạt động → TẠO sơ đồ Mermaid flowchart dạng \`\`\`mermaid ... \`\`\` để minh họa.\n\nQUY TẮC HÌNH ẢNH:\n- Có ảnh: chèn trực tiếp \`![Tên ảnh](đường dẫn hoặc URL)\`\n- Không có ảnh: dùng 1 dòng \`> Chèn ảnh: [Tên ảnh cần có]\`\n- KHÔNG ghi nguồn, trạng thái, hay bảng thiếu/đủ.\n- Giữ nguyên các khối \`\`\`mermaid\`\`\` nếu đã có.\n\nGiữ nguyên tiêu đề # Hồ sơ nội dung — <Tên thiết bị>.`;
 
   const final = await callLLM(QLTB_CREATOR_SKILL, prompt);
   return final;
 }
 
-const decisionSystemPrompt = `${QLTB_CREATOR_SKILL}\n\nBạn là QLTB Creator Orchestrator. Quyết định bước tiếp theo dưới dạng JSON: { "next": "web_search_agent | file_analyst | template | docx_creator | supervisor | __end__", "reasoning": "...", "task": "..." }`;
-
-export async function reportNode(state: any): Promise<Partial<any>> {
+export async function reportNode(state:any) {
   let pipeline = state.pipeline ?? {
     state: {
       step: 0,
-      history: [] as { agent: string; result: string }[],
-      completed: [] as string[],
+      history: [],
+      completed: [],
       currentTask: "",
       pendingQuestion: false,
     },
@@ -96,9 +115,7 @@ export async function reportNode(state: any): Promise<Partial<any>> {
 
   // Lấy yêu cầu từ user nếu chưa có
   if (!pipeline.state.currentTask) {
-    const lastUserMsg = [...state.messages]
-      .reverse()
-      .find((m: any) => m._getType?.() === "human");
+    const lastUserMsg = [...state.messages].reverse().find((m) => m._getType?.() === "human");
     pipeline = {
       ...pipeline,
       state: {
@@ -111,34 +128,56 @@ export async function reportNode(state: any): Promise<Partial<any>> {
   // Lưu kết quả từ sub-agent vừa chạy
   const lastMsg = state.messages?.[state.messages.length - 1];
   const lastName = lastMsg?.name;
+  const lastContent = toStr(lastMsg?.content ?? "");
+  const isQuestion = /CẦN XÁC NHẬN/i.test(lastContent);
   if (lastName && [...SUB_AGENTS, "Synthesis"].includes(lastName)) {
     const agentName = lastName === "Synthesis" ? "synthesis" : lastName;
     pipeline = {
       ...pipeline,
       state: {
         ...pipeline.state,
-        history: [...(pipeline.state.history || []), { agent: agentName, result: toStr(lastMsg?.content) }],
-        completed: Array.from(new Set([...(pipeline.state.completed || []), agentName])),
+        history: [...(pipeline.state.history || []), { agent: agentName, result: lastContent }],
+        completed: isQuestion
+          ? pipeline.state.completed || []
+          : Array.from(new Set([...(pipeline.state.completed || []), agentName])),
+        pendingQuestion: isQuestion
+          ? { agent: agentName, question: lastContent, userAnswer: undefined }
+          : pipeline.state.pendingQuestion ?? undefined,
       },
     };
   }
 
-  // Quét tất cả messages để xác định sub-agent nào đã chạy xong
-  const completedFromMessages = new Set<string>();
-  for (const m of state.messages || []) {
-    const name = m.name;
-    if (SUB_AGENTS.includes(name)) {
-      completedFromMessages.add(name);
-    } else if (name === "Synthesis") {
-      completedFromMessages.add("synthesis");
-    }
-  }
-
-  const completed = new Set<string>([...(pipeline.state.completed || []), ...completedFromMessages]);
+  // FIX: KHÔNG tự suy luận lại `completed` bằng cách quét toàn bộ state.messages
+  // theo tên sub-agent nữa. `messages` chỉ bị cắt còn 10 tin gần nhất (không xóa
+  // hẳn), nên các message tên "Synthesis"/"template"/"vnf_style" của LẦN CHẠY
+  // TRƯỚC vẫn còn nằm trong 10 tin gần nhất và sẽ bị quét lại, "hồi sinh" các
+  // bước đã completed ngay cả sau khi supervisor đã chủ động reset
+  // pipeline.state.completed để chạy lại pipeline cho yêu cầu chỉnh sửa.
+  // pipeline.state.completed (được chính reportNode cập nhật ở khối phía trên)
+  // là nguồn duy nhất đáng tin cậy cho biết bước nào đã xong.
+  const completed = new Set(pipeline.state.completed || []);
   const hasFile = /[a-zA-Z]:\\[^\s,;)]+|\/mnt\/user-data\/uploads|uploads\//i.test(pipeline.state.currentTask);
 
+  // Nếu có câu hỏi pending chưa xử lý + user đã trả lời, route về đúng agent đã hỏi
+  const pending = pipeline.state.pendingQuestion;
+  if (pending && pending.userAnswer && SUB_AGENTS.includes(pending.agent)) {
+    return {
+      messages: [
+        new HumanMessage({
+          content: `[report] ${STEP_LABELS[pending.agent as keyof typeof STEP_LABELS] || pending.agent} (tiếp tục sau câu trả lời của người dùng)`,
+          name: "report",
+        }),
+      ],
+      next: pending.agent,
+      pipeline: {
+        ...pipeline,
+        state: { ...pipeline.state, currentTask: pending.userAnswer },
+      },
+    };
+  }
+
   // Nếu cần hỏi user, trả về supervisor
-  if (pipeline.state.pendingQuestion) {
+  if (pipeline.state.pendingQuestion && !pipeline.state.pendingQuestion.userAnswer) {
     return {
       messages: [new HumanMessage({ content: toStr(lastMsg?.content), name: "report" })],
       next: "supervisor",
@@ -194,31 +233,50 @@ export async function reportNode(state: any): Promise<Partial<any>> {
     return {
       messages: [new HumanMessage({ content: `[report] ${STEP_LABELS.template}`, name: "report" })],
       next: "template",
-      pipeline,
+      pipeline: {
+        ...pipeline,
+        state: {
+          ...pipeline.state,
+          completed: [...Array.from(completed), "template"],
+        },
+      },
     };
   }
 
-  if (!completed.has("docx_creator")) {
+  if (!completed.has("vnf_style")) {
     return {
-      messages: [new HumanMessage({ content: `[report] ${STEP_LABELS.docx_creator}`, name: "report" })],
-      next: "docx_creator",
-      pipeline,
+      messages: [new HumanMessage({ content: `[report] ${STEP_LABELS.vnf_style}`, name: "report" })],
+      next: "vnf_style",
+      pipeline: {
+        ...pipeline,
+        state: {
+          ...pipeline.state,
+          completed: [...Array.from(completed), "vnf_style"],
+        },
+      },
     };
   }
 
   // Kết thúc pipeline
-  const finalSummary = pipeline.state.history
-    ? `Hoàn tất QLTB.\n\n${pipeline.state.history.map((h: any) => `- ${STEP_LABELS[h.agent] || h.agent}: ${toStr(h.result).slice(0, 200)}`).join("\n")}`
-    : "Hoàn tất QLTB.";
+  const summaryHistory = (pipeline.state.history || [])
+    .slice(-10)
+    .map((h:any) => `- ${STEP_LABELS[h.agent as keyof typeof STEP_LABELS] || h.agent}: ${toStr(h.result).slice(0, 100)}`);
+  const finalSummary = summaryHistory.length ? `Hoàn tất QLTB.\n\n${summaryHistory.join("\n")}` : "Hoàn tất QLTB.";
 
   return {
     messages: [new HumanMessage({ content: finalSummary, name: "report" })],
     next: "supervisor",
-    pipeline,
+    pipeline: {
+      ...pipeline,
+      state: {
+        ...pipeline.state,
+        completed: Array.from(completed),
+      },
+    },
   };
 }
 
-export function routeQltbNext(state: any): string | string[] {
+export function routeQltbNext(state:any) {
   const next = state.next;
   if (Array.isArray(next)) return next;
   if (SUB_AGENTS.includes(next)) return next;

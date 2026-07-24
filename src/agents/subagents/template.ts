@@ -59,7 +59,8 @@ ${content}
 - Mục nào thiếu dữ liệu thì ghi "chưa có — cần bổ sung".
 - Giữ nguyên tiêu đề # Hồ sơ nội dung — <Tên thiết bị>.
 - Đảm bảo đủ 5 mục: 1.Định nghĩa, 2.Phân loại, 3.Nguyên lý & Ứng dụng, 4.Các HTTB tại VNF, 5.Nguồn dữ liệu.
-- Bổ sung bảng "Ẻnh đã thu thập" và "Cần xác minh / điền thêm".`;
+
+HÌNH ẢNH VÀ SƠ ĐỒ:\n- Có ảnh: chèn trực tiếp \`![Tên ảnh](đường dẫn hoặc URL)\`\n- Không có ảnh: dùng 1 dòng \`> Chèn ảnh: [Tên ảnh cần có]\`\n- KHÔNG ghi nguồn, trạng thái, hay bảng thiếu/đủ.\n- Giữ nguyên các khối \`\`\`mermaid\`\`\` nếu đã có.`;
 
     const enriched = await callLLM(undefined, prompt);
     return enriched;
@@ -122,7 +123,11 @@ Dựng báo cáo QLTB từ hồ sơ nội dung đã được tổng hợp, làm 
 }
 
 export async function templateNode(state: any) {
-  const task = state.pipeline?.state?.currentTask ?? "";
+  const pending = state.pipeline?.state?.pendingQuestion;
+  const baseTask = state.pipeline?.state?.currentTask ?? "";
+  const task = pending?.agent === "template" && pending?.userAnswer
+    ? `${baseTask}\n\n[CÂU HỎI TRƯỚC ĐÓ]: ${pending.question}\n[TRẢ LỜI CỦA NGƯỜI DÙNG]: ${pending.userAnswer}\n\nHãy xử lý theo ý người dùng. Nếu cần chỉnh sửa dossier thì làm; nếu họ yêu cầu bỏ qua/chừa ra thì tự động hoàn thành mà không cần hỏi lại.`
+    : baseTask;
   const result = await TemplateAgent.execute(task);
   return {
     messages: [{
@@ -137,7 +142,8 @@ export async function templateNode(state: any) {
         history: [
           ...(Array.isArray(state.pipeline.state.history) ? state.pipeline.state.history : []),
           { agent: "template", result },
-        ]
+        ],
+        pendingQuestion: undefined,
       }
     } : undefined
   };

@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { dirname, join, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import dotenv from "dotenv";
-import { mermaidFlow, renderMermaid } from "../skill/vnf-standard-style/scripts-ts/render_mermaid.js";
+import { renderMermaid } from "../skill/vnf-standard-style/scripts-ts/render_mermaid.js";
 
 dotenv.config();
 
@@ -16,6 +16,31 @@ const IMAGE_DIR = path.resolve("images");
 
 function sanitizeFilename(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+}
+
+function sanitizeMermaidSource(src: string): string {
+  // Fix common LLM-generated Mermaid syntax issues:
+  // 1. Wrap node labels in double quotes to protect parentheses, commas, and newlines.
+  // 2. Convert raw newlines inside labels to <br/>.
+  // Matches flowchart node declarations: A[label] or A(label) or A{label}
+  return src
+    .split("\n")
+    .map((line) => {
+      const match = line.match(/^(\s*[A-Za-z0-9_]+\s*)(\[|\(|\{)(.*)(\]|\)|\})\s*$/);
+      if (!match) return line;
+      const prefix = match[1];
+      const open = match[2];
+      let label = match[3];
+      const close = match[4];
+      label = label
+        .replace(/\\n/g, "\n")
+        .split("\n")
+        .map((part) => part.trim())
+        .join("<br/>")
+        .replace(/"/g, "#quot;");
+      return `${prefix}${open}"${label}"${close}`;
+    })
+    .join("\n");
 }
 
 function stripInlineMarkdown(text: string): string {
@@ -90,7 +115,7 @@ const webSearch = async (query: string): Promise<string> => {
 
     const searchResult = await tvly.search(query, {
       searchDepth: "advanced",
-      maxResults: 8,
+      maxResults: 20,
     });
     const urls = searchResult.results.map((r: any) => r.url);
     const extracted = await tvly.extract(urls);
@@ -148,8 +173,8 @@ const imageSearchTool = async (query: string): Promise<string> => {
   try {
     const tvly = tavily({ apiKey: process.env.TAVILY_API_KEY! });
     const searchResult = await tvly.search(query, {
-      searchDepth: "basic",
-      maxResults: 5,
+      searchDepth: "advanced",
+      maxResults: 10,
       includeImages: true,
     });
     const imageUrls: string[] = (searchResult.images || []).slice(0, 5).map((img: any) => typeof img === "string" ? img : img.url);
@@ -209,13 +234,18 @@ async function parseMarkdownToDocx(rb: any, content: string, deviceName: string)
   while (i < lines.length) {
     const line = lines[i].trim();
 
-    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const text = headingMatch[2].trim();
       if (level === 1) { rb.addH1(text); h1Count++; }
       else if (level === 2) { rb.addH2(text); h2Count++; }
-      else rb.addH3(text);
+      else if (level === 3) { rb.addH3(text); }
+      else { 
+        // Heading cấp 4+ → treat như paragraph bold
+        rb.addBullet(`**${text}**`);
+        bulletCount++;
+      }
       i++;
       continue;
     }
@@ -238,7 +268,6 @@ async function parseMarkdownToDocx(rb: any, content: string, deviceName: string)
             .split("|")
             .slice(1, -1)
             .map((c) => c.trim())
-            .filter((c) => c !== "")
         )
         .filter((r) => r.length > 0);
       if (rows.length >= 2) rb.addTable(rows[0], rows.slice(1));
@@ -291,22 +320,27 @@ async function parseMarkdownToDocx(rb: any, content: string, deviceName: string)
       const mermaidSrc = blockLines.join("\n").trim();
       if (mermaidSrc) {
         try {
+          console.log(`[Mermaid] Rendering diagram...`);
           const diagramDir = path.resolve("work", "images", "diagrams");
           await mkdir(diagramDir, { recursive: true });
           const safeName = sanitizeFilename(deviceName || "diagram") + `-${Date.now()}.png`;
           const outPng = path.join(diagramDir, safeName);
 
-          // Render the original Mermaid source directly as one diagram
-          const renderedPng = renderMermaid(mermaidSrc, outPng);
+          const sanitizedSrc = sanitizeMermaidSource(mermaidSrc);
+          console.log(`[Mermaid] Source (sanitized):\n${sanitizedSrc.slice(0, 200)}...`);
+          const renderedPng = renderMermaid(sanitizedSrc, outPng);
+          console.log(`[Mermaid] Success: ${renderedPng}`);
 
           if (fs.existsSync(renderedPng)) {
             rb.addFigure(renderedPng, "Hình — Sơ đồ quy trình");
             figureCount++;
           } else {
+            console.log(`[Mermaid] Output file not found: ${renderedPng}`);
             rb.addNote("[Không render được sơ đồ Mermaid]");
           }
         } catch (err: any) {
           console.log(`[Mermaid render error] ${err.message}`);
+          console.log(`[Mermaid] Stack: ${err.stack}`);
           rb.addNote(`[Lỗi render sơ đồ Mermaid: ${err.message}]`);
         }
       }

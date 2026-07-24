@@ -1,6 +1,5 @@
 import OpenAI from "openai";
 import dotenv from "dotenv";
-import { toolDescriptions } from "../tools/tools.js";
 
 dotenv.config();
 const AI_API_KEY = process.env.AI_API_KEY;
@@ -90,48 +89,3 @@ export async function callLLM(
     return `(LLM API error: ${err.message})`;
   }
 }
-
-function extractJsonFromContent(content: string): any {
-  const match = content.match(/\{[\s\S]*\}/);
-  const json = match ? match[0] : content;
-  return JSON.parse(json);
-}
-
-function getDefaultTool(agentName: string, query: string): { toolName: string; args: any } {
-  if (agentName === "report") {
-    return { toolName: "generate_report", args: { data: query, template: "markdown" } };
-  }
-  return { toolName: "web_search", args: { query } };
-}
-
-function buildToolPrompt(agentName: string, availableTools: string[]): string {
-  const descriptions = toolDescriptions(availableTools);
-  return `Các Tool có sẵn cho Agent ${agentName}:\n${descriptions || "(không có tool)"}`;
-}
-
-export const analyzeQueryToSelectTool = async (
-  query: string,
-  agentName: string,
-  availableTools: string[] = ["web_search", "generate_report"]
-): Promise<{ toolName: string; args: any }> => {
-  const toolPrompt = buildToolPrompt(agentName, availableTools);
-  const content = await callLLM(
-    undefined,
-    `Phân tích câu hỏi sau và trả lời Tool nào của Agent ${agentName} nên được gọi. Trả lời CHỈ bằng JSON, không giải thích:
-    Câu hỏi: "${query}"
-
-    ${toolPrompt}
-
-    Định dạng JSON:
-    {
-        "toolName": "tên_tool",
-        "args": { "tham_số_1": "giá_trị_1", "tham_số_2": "giá_trị_2" }
-    }`
-  );
-
-  try {
-    return extractJsonFromContent(content);
-  } catch {
-    return getDefaultTool(agentName, query);
-  }
-};

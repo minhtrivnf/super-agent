@@ -105,7 +105,10 @@ function walkForExecutable(dir: string, names: string[]): string | null {
 }
 
 function escape(label: string): string {
-  return '"' + String(label).replace(/"/g, "&quot;") + '"';
+  // Mermaid flowchart labels cannot safely contain unescaped double quotes.
+  // Replace double quotes with single quotes to avoid parse errors.
+  const safe = String(label).replace(/"/g, "'").trim();
+  return '"' + safe + '"';
 }
 
 /**

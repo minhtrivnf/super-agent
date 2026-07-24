@@ -1,21 +1,46 @@
-﻿// @ts-ignore
+﻿import { readdir, stat, readFile } from "node:fs/promises";
+import { join, dirname } from "node:path";
+// @ts-ignore
 import { callLLM } from "../../llm/llm.js";
 // @ts-ignore
 import { executeTool } from "../../tools/toolExecutor.js";
 import { loadSkillRef } from "../../skills/loader.js";
-import { readFile } from "node:fs/promises";
 
 const SKILL_MD = loadSkillRef("vnf-standard-style/SKILL.md");
 const DS01_REF = loadSkillRef("vnf-standard-style/references/ds01_styling_reference.md");
 
+async function findLatestFinalDossier(): Promise<string | null> {
+  try {
+    const files = await readdir("work");
+    const dossiers = files
+      .filter((f) => f.startsWith("dossier-") && f.endsWith(".md"))
+      .map((f) => join("work", f));
+    if (dossiers.length === 0) return null;
+    const withMtime = await Promise.all(
+      dossiers.map(async (p) => ({ path: p, mtime: (await stat(p)).mtime.getTime() }))
+    );
+    withMtime.sort((a, b) => b.mtime - a.mtime);
+    return withMtime[0].path;
+  } catch {
+    return null;
+  }
+}
+
+function generateOutputName(): string {
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10);
+  const ts = now.getTime();
+  return `work/outputs/report-${date}-${ts}.docx`;
+}
+
 async function runVnfStyle(systemPrompt: string, taskQuery: string): Promise<string> {
   const fullPrompt = `${systemPrompt}\n\n## Skill Reference\n${SKILL_MD}\n\n## DS01 Styling Reference\n${DS01_REF}`;
   const raw = await callLLM(fullPrompt, taskQuery);
-  
+
   if (!raw || raw.startsWith("(LLM API error")) {
     return raw || `(LLM không phản hồi)`;
   }
-  
+
   let decision: any;
   try {
     const parsed = parseJsonAndRest(raw);
@@ -23,12 +48,11 @@ async function runVnfStyle(systemPrompt: string, taskQuery: string): Promise<str
   } catch {
     return `(LLM không trả JSON) ${raw.slice(0, 3000)}`;
   }
-  
+
   if (decision.action === "call_tool") {
     const toolName = decision.toolName;
     const args = decision.args ?? {};
     if (toolName === "ds01_build_docx_ts") {
-      // Nếu chưa có output_path, tự động tạo từ tên thiết bị trong dossier
       if (!args.output_path && args.dossier_path) {
         try {
           const content = await readFile(args.dossier_path, "utf-8");
@@ -107,23 +131,45 @@ Reply ONLY valid JSON:
 }
 
 export async function vnfStyleNode(state: any) {
-  const task = state.pipeline?.state?.currentTask ?? "";
+  const pending = state.pipeline?.state?.pendingQuestion;
+  const dossierPath = await findLatestFinalDossier();
+  if (!dossierPath) {
+    return {
+      messages: [{
+        content: "(vnf_style) Không tìm thấy dossier để tạo file Word.",
+        name: "vnf_style",
+        _getType: () => "ai"
+      }],
+      pipeline: state.pipeline,
+    };
+  }
+
+  const outputPath = generateOutputName().replace(/^work\/outputs\/report/, "work/outputs/QLTB");
+  const baseTask = `Tạo file Word DS01 từ hồ sơ: ${dossierPath}. Output: ${outputPath}`;
+  const task = pending?.agent === "vnf_style" && pending?.userAnswer
+    ? `${baseTask}\n\n[CÂU HỎI TRƯỚC ĐÓ]: ${pending.question}\n[TRẢ LỜI CỦA NGƯỜI DÙNG]: ${pending.userAnswer}\n\nHãy xử lý theo ý người dùng. Nếu cần thay đổi tham số docx thì điều chỉnh; nếu họ yêu cầu bỏ qua/chừa ra thì tự động hoàn thành mà không cần hỏi lại.`
+    : baseTask;
   const result = await VnfStyleAgent.execute(task);
+
+  const existingHistory = Array.isArray(state.pipeline?.state?.history)
+    ? state.pipeline.state.history
+    : [];
+
   return {
     messages: [{
       content: result,
       name: "vnf_style",
       _getType: () => "ai"
     }],
-    pipeline: state.pipeline ? {
-      ...state.pipeline,
-      state: {
-        ...state.pipeline.state,
-        history: [
-          ...(Array.isArray(state.pipeline.state.history) ? state.pipeline.state.history : []),
-          { agent: "vnf_style", result },
-        ]
-      }
-    } : undefined
+    pipeline: state.pipeline
+      ? {
+          ...state.pipeline,
+          state: {
+            ...state.pipeline.state,
+            history: [...existingHistory, { agent: "vnf_style", result }],
+            pendingQuestion: undefined,
+          },
+        }
+      : undefined,
   };
 }

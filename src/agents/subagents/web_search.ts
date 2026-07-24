@@ -9,8 +9,6 @@ import { dirname } from "node:path";
 const SKILL_MD = loadSkillRef("qltb-web-search/SKILL.md");
 const DOSSIER_SCHEMA = loadSkillRef("qltb-web-search/references/dossier-schema.md");
 
-const MAX_TURNS = 2;
-
 async function saveDossier(deviceName: string, content: string): Promise<string> {
   const safeName = deviceName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const path = `work/dossier-web-${safeName}.md`;
@@ -45,14 +43,12 @@ async function runSubAgent(
     ? `## Các tool được phép dùng
 ${toolDescriptions(toolNames)}
 
-Chỉ gọi tool nếu thực sự cần dữ liệu ngoài.
-Nếu đã có đủ kiến thức, trả lời ngay bằng final.`
+Tìm kiếm 1 lần duy nhất, thu thập đầy đủ thông tin rồi trả về final.`
     : "";
 
-  const actionFormat = `Trả lời CHỈ MỘT JSON (action/reasoning) ngắn, sau đó xuống dòng và ghi nội dung chi tiết bên ngoài JSON.
+  const actionFormat = `Trả lời CHỈ MỘT JSON ngắn, sau đó xuống dòng và ghi nội dung chi tiết bên ngoài JSON.
 Ví dụ:
-{ "action": "call_tool", "toolName": "web_search", "args": { "query": "Ebara DWO 200" }, "reasoning": "cần tìm thông số" }
-(nội dung tool call không cần thêm)
+{ "action": "call_tool", "toolName": "web_search", "args": { "query": "Ebara DWO 200 thông số kỹ thuật" }, "reasoning": "tìm thông số" }
 hoặc:
 { "action": "final", "reasoning": "đã đủ dữ liệu" }
 # Nội dung kết quả chi tiết...`;
@@ -60,56 +56,42 @@ hoặc:
   const fullPrompt = [systemPrompt, toolHelp, actionFormat].filter(Boolean).join("\n\n");
   const history: string[] = [`Nhiệm vụ: ${taskQuery}`];
 
-  for (let turn = 0; turn < MAX_TURNS; turn++) {
-    console.log(`  web_search — lượt ${turn + 1}/${MAX_TURNS}`);
-    const conversation = history.join("\n\n---\n\n");
-    const raw = await callLLM(fullPrompt, conversation);
+  console.log(`  web_search — tìm kiếm 1 lần`);
+  const conversation = history.join("\n\n---\n\n");
+  const raw = await callLLM(fullPrompt, conversation);
 
-    if (!raw || raw.startsWith("(LLM API error") || raw.startsWith("(LLM API trả")) {
-      if (turn < 2) continue;
-      return raw ? raw : `(LLM không phản hồi)`;
-    }
+  if (!raw || raw.startsWith("(LLM API error") || raw.startsWith("(LLM API trả")) {
+    return raw ? raw : `(LLM không phản hồi)`;
+  }
 
-    let decision: any;
-    let rest = "";
-    try {
-      const parsed = parseJsonAndRest(raw);
-      decision = parsed.decision;
-      rest = parsed.rest;
-    } catch {
-      if (raw?.trim()) return `(LLM không trả JSON) ${raw.slice(0, 3000)}`;
-      return `(LLM không phản hồi)`;
-    }
+  let decision: any;
+  try {
+    const parsed = parseJsonAndRest(raw);
+    decision = parsed.decision;
+  } catch {
+    if (raw?.trim()) return `(LLM không trả JSON) ${raw.slice(0, 3000)}`;
+    return `(LLM không phản hồi)`;
+  }
 
-    if (decision.action === "final") {
+  if (decision.action === "call_tool") {
+    const toolName = decision.toolName;
+    const args = decision.args ?? {};
+
+    if (!toolNames.includes(toolName)) {
+      history.push(`Tool "${toolName}" không được phép. Chỉ được: ${toolNames.join(", ")}`);
       const dossier = await buildDossierFromHistory(history, taskQuery);
       const dossierPath = await saveDossier(generateDossierName(), dossier);
       return `Đã tạo hồ sơ dossier: ${dossierPath}`;
     }
 
-    if (decision.action === "call_tool") {
-      const toolName = decision.toolName;
-      const args = decision.args ?? {};
-
-      if (!toolNames.includes(toolName)) {
-        history.push(`Tool "${toolName}" không được phép. Chỉ được: ${toolNames.join(", ")}`);
-        continue;
-      }
-
-      try {
-        const result = await executeTool(toolName, args);
-        history.push(`Kết quả từ ${toolName}:\n${result}`);
-      } catch (err: any) {
-        history.push(`Tool ${toolName} lỗi: ${err.message}`);
-      }
-      continue;
+    try {
+      const result = await executeTool(toolName, args);
+      history.push(`Kết quả từ ${toolName}:\n${result}`);
+    } catch (err: any) {
+      history.push(`Tool ${toolName} lỗi: ${err.message}`);
     }
-
-    return `Action không hợp lệ: ${decision.action}\n${raw}`;
   }
 
-  // Hết lượt: tự động tổng hợp dossier
-  console.log(`  web_search — hết ${MAX_TURNS} lượt, tự tổng hợp`);
   const dossier = await buildDossierFromHistory(history, taskQuery);
   const dossierPath = await saveDossier(generateDossierName(), dossier);
   return `Đã tạo hồ sơ dossier: ${dossierPath}`;
@@ -166,7 +148,29 @@ Tìm kiếm trên web thông tin kỹ thuật (định nghĩa, phân loại, ngu
 }
 
 export async function webSearchNode(state: any) {
-  const task = state.pipeline?.state?.currentTask ?? "";
+  const pending = state.pipeline?.state?.pendingQuestion;
+  const baseTask = state.pipeline?.state?.currentTask ?? "";
+  
+  // Check nếu web_search_agent đã chạy rồi (completed)
+  const completed = new Set(state.pipeline?.state?.completed || []);
+  if (completed.has("web_search_agent")) {
+    // Đã chạy rồi, không chạy lại. Return kết quả cũ từ history
+    const lastWebSearchResult = (state.pipeline?.state?.history || [])
+      .reverse()
+      .find((h: any) => h.agent === "web_search_agent");
+    return {
+      messages: [{
+        content: lastWebSearchResult?.result || "Đã tìm kiếm trước đó.",
+        name: "web_search_agent",
+        _getType: () => "ai"
+      }],
+      pipeline: state.pipeline,
+    };
+  }
+  
+  const task = pending?.agent === "web_search_agent" && pending?.userAnswer
+    ? `${baseTask}\n\n[CÂU HỎI TRƯỚC ĐÓ]: ${pending.question}\n[TRẢ LỜI CỦA NGƯỜI DÙNG]: ${pending.userAnswer}\n\nHãy xử lý theo ý người dùng. Nếu cần thêm dữ liệu thì tìm kiếm; nếu họ yêu cầu bỏ qua/chừa ra thì tự động final mà không cần hỏi lại.`
+    : baseTask;
   const result = await WebSearchAgent.execute(task);
   return {
     messages: [{
@@ -181,7 +185,9 @@ export async function webSearchNode(state: any) {
         history: [
           ...(Array.isArray(state.pipeline.state.history) ? state.pipeline.state.history : []),
           { agent: "web_search_agent", result },
-        ]
+        ],
+        completed: [...Array.from(completed), "web_search_agent"],
+        pendingQuestion: undefined,
       }
     } : undefined
   };
