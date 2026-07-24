@@ -1,133 +1,101 @@
 ---
 name: qltb-qa
 description: >
-  Kiểm tra lại file báo cáo kỹ thuật/đề xuất đã được tạo (Markdown, Word, text hoặc nội dung báo cáo),
-  đánh giá xem đã đạt yêu cầu hay chưa, và nếu chưa đạt thì phải nêu rõ lỗi/thiếu sót và yêu cầu làm
-  lại trước khi chấp nhận. Dùng khi người dùng nói "review báo cáo này", "kiểm tra file báo cáo",
-  "đánh giá báo cáo", "báo cáo chưa đạt", hoặc "chỉnh lại theo góp ý". KHÔNG dùng để tự viết lại toàn
-  bộ báo cáo từ đầu; vai trò của skill này là QA và quyết định chấp nhận/từ chối.
+  Kiểm tra xem báo cáo QLTB đã có đủ 5 mục theo layout chuẩn hay chưa, đánh giá cấu trúc nội dung.
+  Không kiểm tra lời mở, chào, hay các yếu tố hình thức. Chỉ tập trung vào: (1) có đủ 5 mục không,
+  (2) mỗi mục có nội dung bắt buộc không, (3) dữ liệu có hợp lý không.
 ---
 
-# QLTB QA — kiểm tra và chấm báo cáo
+# QLTB QA — Kiểm tra cấu trúc báo cáo theo layout 5 mục
 
-## Vai trò trong hệ QLTB
+## Vai trò
 
-Đây là skill kiểm tra chất lượng cho các file báo cáo đã được tạo trong hệ QLTB/VNF. Vai trò của skill này
-là đọc lại báo cáo, đánh giá mức độ đạt chuẩn và quyết định xem có nên chấp nhận hay phải làm lại.
-
-Khác với các skill viết/reporting, skill này không trực tiếp sinh nội dung mới. Nó tập trung vào:
-- kiểm tra cấu trúc báo cáo,
-- kiểm tra nội dung có đủ và đúng hay không,
-- kiểm tra tính logic, nhất quán và phù hợp với mục tiêu,
-- và nếu chưa đạt thì bắt buộc làm lại theo các điểm thiếu sót.
-
-## Input
-
-Skill này có thể nhận:
-- một file báo cáo đã có sẵn (Markdown, Word, text, hoặc file tương tự),
-- hoặc nội dung báo cáo được đưa trực tiếp trong prompt.
-
-Nếu người dùng chưa cung cấp file/report, hãy hỏi lại trước khi đánh giá.
+Kiểm tra xem báo cáo QLTB đã tuân theo **Layout 1 — Báo cáo kỹ thuật thiết bị (5 mục)** hay chưa.
+Không đánh giá văn phong, lời mở hay các yếu tố hình thức. Chỉ tập trung vào **cấu trúc nội dung**.
 
 ## Tiêu chí kiểm tra
 
-### 1. Cấu trúc báo cáo
+### Mục 1: Định nghĩa
+- **Bắt buộc:** Có heading "1. Định nghĩa" (hoặc số khác nếu người dùng thay đổi thứ tự mục)
+- **Nội dung:** Định nghĩa công nghệ/thiết bị — khái niệm, bản chất, mục đích, phạm vi ứng dụng
+- **Hình thức:** Là đoạn văn bản (paragraph), có thể có bullet list
 
-Kiểm tra xem báo cáo có đủ các phần cơ bản không:
-- tiêu đề / lời mở đầu,
-- các phần chính,
-- kết luận / tóm tắt,
-- tài liệu tham khảo hoặc nguồn tham chiếu,
-- bảng/ảnh/sơ đồ nếu cần.
+**Kiểm tra:** Có heading + có nội dung định nghĩa (không để trống) → ✓ PASS
 
-### 2. Nội dung
+### Mục 2: Phân loại
+- **Bắt buộc:** Có heading "2. Phân loại"
+- **Nội dung:**
+  - Giới thiệu chung về các loại/nhóm công nghệ
+  - Tiêu chí phân loại mặc định: "Theo chế độ hoạt động: liên tục / batch" + "Theo số khâu: 1 khâu / nhiều khâu"
+  - Các tiêu chí khác nếu có dữ liệu (không tự bịa)
+- **Hình thức:** Paragraph + bullet list
 
-Đánh giá xem báo cáo có:
-- trả lời đúng mục tiêu đặt ra không,
-- đi đủ vào các nội dung cần thiết hay còn thiếu,
-- có bỏ sót phần quan trọng nào không.
+**Kiểm tra:** Có heading + có tiêu chí phân loại (tối thiểu 2) → ✓ PASS
 
-### 3. Độ đúng và nhất quán
+### Mục 3: Nguyên lý & Ứng dụng
+- **Bắt buộc:** Có heading "3. Nguyên lý & Ứng dụng"
+- **Nội dung:**
+  - Quy trình vận hành: các bước theo trình tự + thông số kỹ thuật (nếu có)
+  - Bảng ưu điểm / nhược điểm: có 2 cột, số hàng >= 1
+  - Hình ảnh minh họa thiết bị (ảnh thật hoặc sơ đồ)
+  - Sơ đồ nguyên lý / lưu đồ (Mermaid hoặc ảnh)
+- **Hình thức:** Paragraph + Table + Figure (ảnh + sơ đồ)
 
-Kiểm tra:
-- thông tin có hợp lý và không mâu thuẫn,
-- tên thiết bị/đơn vị/khái niệm có được dùng thống nhất không,
-- dữ liệu, số liệu hoặc nhận định có phù hợp và không gây hiểu nhầm.
+**Kiểm tra:** 
+- Có heading + quy trình → ✓
+- Có bảng ưu/nhược điểm (2 cột, >=1 hàng) → ✓
+- Có ít nhất 1 hình ảnh → ✓
+- Có ít nhất 1 sơ đồ (Mermaid / ảnh) → ✓
+- Nếu thiếu hình ảnh hoặc sơ đồ → ✗ NEEDS REVISION
 
-### 4. Định dạng và phong cách
+### Mục 4: Các hệ thống thiết bị (HTTB) tại VNF
+- **Bắt buộc:** Có heading "4. Các hệ thống thiết bị (HTTB) tại VNF"
+- **Nội dung:** Một hoặc nhiều hệ thống con (ví dụ: Hệ thống 1 nồi, Hệ thống 2 nồi)
+  - Với mỗi hệ thống: vị trí lắp đặt + sơ đồ thiết bị + lưu đồ vận hành
+  - Không tự thêm hệ thống nếu không có dữ liệu từ người dùng
+- **Hình thức:** Heading H2 con cho mỗi hệ thống + Paragraph (vị trí) + Figure (sơ đồ) + Figure (lưu đồ)
 
-Kiểm tra:
-- câu chữ có rõ ràng, dễ đọc không,
-- có lỗi chính tả, ngữ pháp, cách dùng từ không,
-- có đúng phong cách viết và chuẩn trình bày phù hợp với VNF/DS01 hay không.
+**Kiểm tra:**
+- Có heading mục 4 → ✓
+- Có ít nhất 1 hệ thống con (H2) → ✓
+- Hệ thống con có: vị trí (paragraph) + sơ đồ thiết bị (figure) + lưu đồ (figure) → ✓
+- Nếu hệ thống con thiếu vị trí / sơ đồ / lưu đồ → ✗ NEEDS REVISION
 
-### 5. Nguồn tham khảo và minh họa
+### Mục 5: Nguồn dữ liệu / Tài liệu tham khảo
+- **Bắt buộc:** Có heading "5. Nguồn dữ liệu / Tài liệu tham khảo"
+- **Nội dung:** Liệt kê nguồn — giáo trình, catalogue, tài liệu VNF, bài báo, v.v.
+- **Hình thức:** Bullet list
 
-Nếu báo cáo có bảng, ảnh, sơ đồ, tài liệu tham khảo thì kiểm tra:
-- có chú thích đầy đủ không,
-- có nguồn gốc rõ ràng không,
-- có phần nào bị thiếu và làm giảm độ tin cậy không.
+**Kiểm tra:** Có heading + có bullet list nguồn (>=1) → ✓ PASS
 
-## Quy trình làm việc
+## Quy trình QA
 
-### Bước 1 — Hiểu yêu cầu
+1. **Quét toàn bộ báo cáo** — đếm số heading cấp 1, tìm 5 mục theo thứ tự logic (không nhất thiết phải H1 = "1. Định nghĩa" nếu người dùng đã thay đổi thứ tự)
+2. **Kiểm tra từng mục** theo tiêu chí trên
+3. **Xác định trạng thái:**
+   - **PASS:** Tất cả 5 mục có đủ nội dung bắt buộc, cấu trúc đúng
+   - **NEEDS REVISION:** Thiếu mục, hoặc mục nào thiếu nội dung bắt buộc (hình ảnh, sơ đồ, bảng, v.v.)
 
-Trước khi chấm, cần xác định:
-- báo cáo này dùng để làm gì,
-- đối tượng đọc là ai,
-- chuẩn đầu ra mong đợi là gì.
+## Output
 
-Nếu yêu cầu không rõ, hỏi lại người dùng thay vì tự suy đoán.
+### Trường hợp PASS
+```
+PASS
+- Báo cáo đã có đủ 5 mục theo layout chuẩn.
+- Mỗi mục có nội dung và cấu trúc đúng.
+```
 
-### Bước 2 — Đọc và rà soát toàn bộ báo cáo
-
-Đọc kỹ toàn bộ nội dung, không chỉ nhìn vào phần đầu hoặc phần có vẻ đẹp mắt.
-Ghi nhận:
-- phần nào tốt,
-- phần nào chưa đủ,
-- phần nào sai hoặc thiếu logic.
-
-### Bước 3 — Đánh giá kết quả
-
-Sau khi kiểm tra, đưa ra kết luận rõ ràng theo một trong 2 trạng thái:
-- PASS: báo cáo đã đạt yêu cầu và có thể chấp nhận.
-- NEEDS REVISION: báo cáo chưa đạt và phải làm lại.
-
-### Bước 4 — Bàn giao kết quả QA
-
-Nếu PASS:
-- nêu ngắn gọn lý do vì sao báo cáo đạt.
-
-Nếu NEEDS REVISION:
-- liệt kê rõ các vấn đề chính,
-- nêu phần cần sửa,
-- yêu cầu làm lại trước khi chấp nhận.
+### Trường hợp NEEDS REVISION
+```
+NEEDS REVISION
+- Mục 3 (Nguyên lý & Ứng dụng): thiếu bảng ưu/nhược điểm hoặc sơ đồ nguyên lý.
+- Mục 4 (Các HTTB tại VNF): hệ thống con thiếu lưu đồ vận hành.
+- Yêu cầu bổ sung các phần thiếu trên trước khi chấp nhận.
+```
 
 ## Nguyên tắc quan trọng
 
-- Không xác nhận đạt chỉ vì "trông có vẻ ổn".
-- Không giả vờ đã kiểm tra khi chưa đọc kỹ nội dung.
-- Nếu còn lỗi hoặc thiếu sót nghiêm trọng, phải yêu cầu làm lại.
-- Mục tiêu là chất lượng, không phải chỉ để “đánh dấu xong”.
-
-## Output mẫu
-
-### Trường hợp đạt
-
-PASS
-- Báo cáo có cấu trúc rõ ràng, nội dung đầy đủ, và không phát hiện lỗi nghiêm trọng.
-
-### Trường hợp chưa đạt
-
-NEEDS REVISION
-- Báo cáo chưa đạt vì thiếu phần kết luận, bảng dữ liệu chưa rõ ràng, và thiếu nguồn tham khảo.
-- Yêu cầu làm lại theo các điểm trên trước khi chấp nhận.
-
-## Yêu cầu sử dụng
-
-Dùng skill này khi người dùng muốn:
-- kiểm tra lại một file báo cáo đã tạo,
-- đánh giá báo cáo có đạt yêu cầu hay không,
-- yêu cầu sửa lại báo cáo trước khi chấp nhận.
-
-Skill này không thay thế vai trò viết báo cáo; nó chỉ đảm nhiệm vai trò QA.
+- **Không kiểm tra:** lời mở, chào, phần kết, phần giới thiệu chung, văn phong, chính tả, định dạng.
+- **Chỉ kiểm tra:** cấu trúc 5 mục + nội dung bắt buộc của mỗi mục + dữ liệu hợp lý (không để trống).
+- **Nếu báo cáo bỏ một mục** (ví dụ không cần mục 5): chỉ kiểm tra 4 mục còn lại, không yêu cầu mục bị bỏ.
+- **Mục đích:** Chắc chắn báo cáo có đủ thông tin kỹ thuật cần thiết, không bỏ sót dữ liệu quan trọng.
