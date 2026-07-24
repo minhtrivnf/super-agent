@@ -5,18 +5,33 @@ import { HumanMessage } from "@langchain/core/messages";
 import { buildGraph } from "./graph/buildGraph.js";
 
 function printMessages(messages: any[]) {
+  const seen = new Set<string>();
+
   for (const msg of messages) {
     const name = "name" in msg && msg.name ? ` (${msg.name})` : "";
     const text = String(msg.content ?? "");
+    if (!text.trim()) continue;
+
+    const normalized = text.replace(/\s+/g, " ").trim();
+    const fingerprint = `${name}:${normalized}`;
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+
     if (text.includes("CẦN XÁC NHẬN")) {
       const question = text.replace(/CẦN XÁC NHẬN:?\s*/i, "");
       console.log(`\n❓ Yêu cầu làm rõ${name}:\n${question}`);
-    } else if (name.includes("report") || name.includes("Supervisor")) {
+    } else if (name.includes("Supervisor")) {
+      const cleaned = text.replace(/^Supervisor chọn\s*/, "→ ");
+      console.log(`\n${cleaned}`);
+    } else if (name.includes("report")) {
       const cleaned = text.replace(/^\[report\]\s*/, "").replace(/^Supervisor chọn\s*/, "→ ");
-      console.log(cleaned);
+      if (!cleaned || cleaned.startsWith("[report]")) continue;
+
+      const preview = cleaned.length > 600 ? `${cleaned.slice(0, 600).trimEnd()}…` : cleaned;
+      console.log(`\n${preview}`);
     } else if (text.length > 300) {
       console.log(`\n${text.slice(0, 300)}...`);
-    } else if (text.trim()) {
+    } else {
       console.log(`\n${text}`);
     }
   }

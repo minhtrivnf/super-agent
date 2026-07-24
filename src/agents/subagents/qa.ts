@@ -106,7 +106,25 @@ export async function qaNode(state: any) {
 
   console.log(`[QA Node] Found DOCX: ${docxPath}`);
   
-  const task = `Kiểm tra file báo cáo: ${docxPath}\n\nĐọc nội dung, đánh giá theo 5 tiêu chí, và quyết định PASS hoặc NEEDS REVISION.`;
+  const task = `**TRẢ LỜI CHỈ MỘT TRONG HAI TỪ KHÓA Ở DÒNG ĐẦU TIÊN:**
+- Nếu báo cáo đủ 5 mục với nội dung: **PASS**
+- Nếu báo cáo thiếu 5 mục hoặc nội dung không đủ: **NEEDS REVISION**
+
+---
+
+Kiểm tra file báo cáo: ${docxPath}
+
+**KIỂM TRA 5 MỤC:**
+- Mục 1: Định nghĩa (có định nghĩa khái niệm?)
+- Mục 2: Phân loại (có phân loại/tiêu chí?)
+- Mục 3: Nguyên lý & Ứng dụng (có quy trình + bảng + ảnh/sơ đồ?)
+- Mục 4: Các hệ thống tại VNF (có hệ thống con được mô tả?)
+- Mục 5: Nguồn dữ liệu (có danh sách tài liệu?)
+
+**OUTPUT - DÒNG ĐẦU TIÊN PHẢI LÀ PASS HOẶC NEEDS REVISION:**
+- PASS
+- NEEDS REVISION: [mục nào thiếu, nội dung gì cần thêm]`;
+  
   const result = await QAAgent.execute(task);
 
   const { status, feedback } = parseQAResult(result);
@@ -140,8 +158,8 @@ export async function qaNode(state: any) {
     };
   }
 
-  // Nếu NEEDS_REVISION, return message với name: "qa" (orchestrator sẽ xử lý)
-  console.log(`[QA Node] QA NEEDS_REVISION - routing back to template`);
+  // Nếu NEEDS_REVISION, return message với name: "qa" (orchestrator sẽ quay lại synthesis)
+  console.log(`[QA Node] QA NEEDS_REVISION - routing back to synthesis (web search lại)`);
   return {
     messages: [{
       content: feedback,

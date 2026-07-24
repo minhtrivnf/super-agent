@@ -132,9 +132,14 @@ ${DOSSIER_SCHEMA}
 ## Vai trò
 Tìm kiếm trên web thông tin kỹ thuật (định nghĩa, phân loại, nguyên lý, ưu/nhược điểm) và hình ảnh minh họa cho thiết bị/công nghệ, rồi tổng hợp thành hồ sơ markdown 5 mục theo schema QLTB.
 
+## Quy trình
+1. Gọi web_search để tìm thông tin kỹ thuật chi tiết
+2. Gọi image_search để tìm ảnh thiết bị/sơ đồ minh họa
+3. Tổng hợp tất cả dữ liệu thành hồ sơ markdown đầy đủ
+
 ## Trả lời
-- Nếu action=final: trả về nội dung hồ sơ markdown
-- Nếu action=call_tool: gọi tool để tìm kiếm/tải dữ liệu`,
+- Nếu action=final: trả về nội dung hồ sơ markdown (đã tổng hợp web_search + image_search)
+- Nếu action=call_tool: gọi tool để tìm kiếm/tải dữ liệu (web_search, image_search, web_fetch, v.v.)`,
     tools: ["web_search", "image_search", "web_fetch", "read_file", "write_file"],
   };
 

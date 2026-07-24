@@ -22,6 +22,7 @@ function sanitizeMermaidSource(src: string): string {
   // Fix common LLM-generated Mermaid syntax issues:
   // 1. Wrap node labels in double quotes to protect parentheses, commas, and newlines.
   // 2. Convert raw newlines inside labels to <br/>.
+  // 3. Diamond nodes {} không cần quote, chỉ rectangular [] và rounded () cần quote
   // Matches flowchart node declarations: A[label] or A(label) or A{label}
   return src
     .split("\n")
@@ -32,12 +33,21 @@ function sanitizeMermaidSource(src: string): string {
       const open = match[2];
       let label = match[3];
       const close = match[4];
+      
+      // Xoá quote nếu label đã có
+      label = label.replace(/^["']|["']$/g, "");
+      
       label = label
         .replace(/\\n/g, "\n")
         .split("\n")
         .map((part) => part.trim())
         .join("<br/>")
         .replace(/"/g, "#quot;");
+      
+      // Diamond {} không cần quote, [] và () cần quote
+      if (open === "{" && close === "}") {
+        return `${prefix}${open}${label}${close}`;
+      }
       return `${prefix}${open}"${label}"${close}`;
     })
     .join("\n");
@@ -115,7 +125,7 @@ const webSearch = async (query: string): Promise<string> => {
 
     const searchResult = await tvly.search(query, {
       searchDepth: "advanced",
-      maxResults: 20,
+      maxResults: 40,
     });
     const urls = searchResult.results.map((r: any) => r.url);
     const extracted = await tvly.extract(urls);

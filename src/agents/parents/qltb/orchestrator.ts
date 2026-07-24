@@ -1,10 +1,38 @@
 import { HumanMessage } from "@langchain/core/messages";
 import { callLLM } from "../../../llm/llm.js";
 import { loadSkillRef } from "../../../skills/loader.js";
-import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
+import { readdir, readFile, writeFile, mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const QLTB_CREATOR_SKILL = loadSkillRef("qltb-creator/SKILL.md");
+
+async function findAvailableImages(): Promise<string[]> {
+  try {
+    const imageDirs = ["work/images", "work/extracted-media"];
+    const allImages: string[] = [];
+    
+    for (const dir of imageDirs) {
+      try {
+        const files = await readdir(dir);
+        // Lọc file ảnh (png, jpg, jpeg, gif, webp)
+        const imageFiles = files.filter(f => {
+          const ext = f.split(".").pop()?.toLowerCase() || "";
+          return ["png", "jpg", "jpeg", "gif", "webp"].includes(ext);
+        });
+        allImages.push(...imageFiles.map(f => join(dir, f)));
+        console.log(`[findAvailableImages] Found ${imageFiles.length} images in ${dir}: ${imageFiles.join(", ")}`);
+      } catch (err) {
+        console.log(`[findAvailableImages] Error reading ${dir}: ${err}`);
+      }
+    }
+    
+    console.log(`[findAvailableImages] Total: ${allImages.length} images`);
+    return allImages;
+  } catch (err) {
+    console.log(`[findAvailableImages] Error: ${err}`);
+    return [];
+  }
+}
 
 const SUB_AGENTS = ["web_search_agent", "file_analyst", "template", "vnf_style", "qa"];
 
@@ -97,9 +125,67 @@ async function synthesizeDossiers(task:any, webPath:any, analystPath:any) {
 
   const webContent = webPath ? await readFile(webPath, "utf-8") : "(không có)";
   const analystContent = analystPath ? await readFile(analystPath, "utf-8") : "(không có)";
-  const prompt = `Yêu cầu: ${task}\n\n## web_search\n${webContent}\n\n## file_analyst\n${analystContent}\n\nTổng hợp thành hồ sơ cuối chi tiết và toàn diện. Trả về CHỈ markdown.\n\nYÊU CẦU CHI TIẾT:\n- Viết đầy đủ, chi tiết, không rút gọn.\n- Bao gồm tất cả thông tin kỹ thuật, thông số, đặc tính, ứng dụng từ các nguồn.\n- Sử dụng heading (H2, H3) để phân chia nội dung rõ ràng.\n- Gom nhóm thông tin liên quan vào các section có ý nghĩa.\n- Thêm bảng so sánh, danh sách, đặc tính nếu có dữ liệu.\n- Giữ lại chi tiết kỹ thuật, con số, số liệu thống kê.\n- Nếu có dữ liệu về quy trình, flow, nguyên lý hoạt động → TẠO sơ đồ Mermaid flowchart dạng \`\`\`mermaid ... \`\`\` để minh họa.\n\nQUY TẮC HÌNH ẢNH:\n- Có ảnh: chèn trực tiếp \`![Tên ảnh](đường dẫn hoặc URL)\`\n- Không có ảnh: dùng 1 dòng \`> Chèn ảnh: [Tên ảnh cần có]\`\n- KHÔNG ghi nguồn, trạng thái, hay bảng thiếu/đủ.\n- Giữ nguyên các khối \`\`\`mermaid\`\`\` nếu đã có.\n\nGiữ nguyên tiêu đề # Hồ sơ nội dung — <Tên thiết bị>.`;
+  
+  // Tìm danh sách ảnh có sẵn
+  const availableImages = await findAvailableImages();
+  const imagesSection = availableImages.length > 0 
+    ? `\n\n## DANH SÁCH ẢNH CÓ SẴN - HÃY CHÈN VÀO CÁC MỤC THÍCH HỢP:\n${availableImages.map(img => `- ${img}`).join("\n")}`
+    : `\n\n## KHÔNG CÓ ẢNH SẴN - GHI PLACEHOLDER > Chèn ảnh: [Tên]`;
+  
+  const prompt = `NHIỆM VỤ: Tổng hợp thành hồ sơ báo cáo chi tiết, >=4000 ký tự (KHÔNG TÍNH HÌNH ẢNH).
+
+## DỮ LIỆU ĐẦU VÀO
+
+### Web Search
+${webContent}
+
+### File Analyst
+${analystContent}${imagesSection}
+
+## YÊU CẦU OUTPUT - TUYỆT ĐỐI PHẢI TUÂN THỦ
+
+1. **CẤU TRÚC 5 MỤC (H2 heading):**
+   - ## Mục 1. Định nghĩa
+   - ## Mục 2. Phân loại
+   - ## Mục 3. Nguyên lý & Ứng dụng
+   - ## Mục 4. Các hệ thống tại VNF
+   - ## Mục 5. Nguồn dữ liệu
+
+2. **NỘI DUNG - >=4000 KỲ TỰ (KHÔNG TÍNH ẢNH):**
+   - Mục 1: >=800 ký tự + >=2 subsection (H3)
+   - Mục 2: >=800 ký tự + >=4 bullets
+   - Mục 3: >=1200 ký tự + bảng (>=2 cột, >=3 hàng) + 1 Mermaid + >=2 subsection
+   - Mục 4: >=600 ký tự + >=1 subsystem (H3)
+   - Mục 5: >=600 ký tự + >=5 bullets
+   - **TỔNG >=4000 ký tự**
+
+3. **HÌNH ẢNH:**
+   - CÓ danh sách: Chèn TẤT CẢ vào mục. Format: ![Tên](đường dẫn)
+   - KHÔNG có: Ghi > Chèn ảnh: [Tên cần có]
+   - KHÔNG chèn ảnh từ mục khác
+
+4. **ĐỊNH DẠNG:**
+   - Tiêu đề: # Hồ sơ nội dung — <Tên thiết bị>
+   - H2: ## Mục 1. ..., ## Mục 2. ...
+   - H3: ### <Subsection>
+   - Bảng: | Col | ... | |---|...| |row|
+   - Mermaid: \`\`\`mermaid ... \`\`\`
+   - Bullets: - Item
+
+**ĐỒNG ĐẠO: ĐẾM TỰ "# Hồ sơ" ĐẾN HẾT (KHÔNG TÍNH HÌNH ẢNH MARKDOWN). NẾU <4000 KỲ TỰ, HÃY THÊM CHI TIẾT.**
+
+CHỈ trả về markdown.`;
 
   const final = await callLLM(QLTB_CREATOR_SKILL, prompt);
+  
+  // Validate output length (không tính ảnh)
+  const textOnly = final.replace(/!\[.*?\]\(.*?\)/g, "");
+  const charCount = textOnly.length;
+  console.log(`[Synthesis] Output length: ${charCount} characters (text only, excluding images)`);
+  if (charCount < 4000) {
+    console.log(`[Synthesis] WARNING: Output only ${charCount} chars, need >=4000.`);
+  }
+  
   return final;
 }
 
